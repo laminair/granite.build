@@ -1,0 +1,89 @@
+# Build-test fixture for logit-distill under loss_arm: uld on the SLURM site environment; paired with
+# test_skypilot_slurm_site_train_distill_logit_distill_uld.py (../../test/slurm-site-uld/)
+# and buildtest.yaml beside this file. Self-contained: it repeats the logit-distill
+# slurm-site JSD fixture's inputs and settings (2 H200 on one node, 2 optimizer
+# steps, lmbda 0) and adds the uld arm and the
+# last_message_only: true that arm requires. The inputs are the retagged granite-4.0-h-350m,
+# granite-4.1-3b with tokenizer_class pinned, and data-prep's 48-row corpus, where every row
+# has 3 or 4 assistant turns.
+#
+# Without last_message_only true this is the run the #760 review found training on nothing,
+# and the step now refuses to render it. With it, run on CPU through the step's renderer and
+# then gold.py with these exact tokenizers and this corpus (tiny random weights): all 48 rows
+# align, and loss and grad_norm are above 0 at every step. The test checks the same things
+# on the cluster run's pushed trainer_state.json.
+granite.build:
+  name: slurm-site-logit-distill-uld-buildtest
+  # A failure here is final: a retry would only hide a flaky launch path.
+  retries:
+    max_retries: 0
+  targets:
+    train-gold:
+      # The SLURM site environment: the shared template rendered with your site
+      # file by `make test-env SITE=<site file>` (see steps/README.md).
+      environment_uri: file:site-env
+      inputs:
+        # tokenizer-align's retagged student, staged once (see the repo's README).
+        student:
+          uri: "hf:///datasets/ibm-granite/gb-step-train-distill-buildtest-inputs-shared-retagged/main/retagged_student"
+          type: model
+        # data-prep's 48-row train split, staged once with the retagged student's tokenizer.
+        corpus:
+          uri: "hf:///datasets/ibm-granite/gb-step-train-distill-buildtest-inputs-shared-corpus/main/train.jsonl"
+          type: dataset
+        # granite-4.1-3b with tokenizer_class pinned (see the repo's README).
+        teacher:
+          uri: "hf:///datasets/ibm-granite/gb-step-train-distill-buildtest-inputs-shared-teacher"
+          type: model
+      outputs:
+        checkpoint:
+          uri: "hf://huggingface.co/datasets/__GBTEST_HF_PUSH_ORG__/gb-step-train-distill-buildtest-output-logit-distill-uld-checkpoint___GBTEST_HF_PUSH_RUN__"
+          type: model
+          store_push:
+            config:
+              hf:
+                use_resource_group: false
+      steps:
+        - step_uri: space://steps/train/distill/logit-distill
+          config:
+            poll_interval_seconds: 30
+            log_retrieval_interval_seconds: 30
+            compute_config:
+              num_nodes: 1
+              num_gpus_per_node: 2
+            launcher_config:
+              resources:
+                # accelerators is per node; a typed GPU: the environment's GPU
+                # constraint pins jobs to one model (calibrated on H200).
+                accelerators: "H200:2"
+                memory: 256
+            gold_config:
+              run_name: "buildtest-uld"
+              ds_config: "configs/deepspeed/accelerate_deepspeed_zero3.yaml"
+              num_train_epochs: 1.0
+              max_steps: 2
+              learning_rate: 2.0e-06
+              min_lr: 2.0e-07
+              warmup_ratio: 0.05
+              lr_scheduler_type: "cosine_with_min_lr"
+              per_device_train_batch_size: 1
+              gradient_accumulation_steps: 1
+              max_length: 4096
+              max_completion_length: 1024
+              gradient_checkpointing: true
+              save_strategy: "steps"
+              # One save, at the last step: its trainer_state.json is what the test reads.
+              save_steps: 2
+              save_total_limit: 1
+              # Every step logged, so the test sees loss and grad_norm for both.
+              logging_steps: 1
+              dataset_num_proc: 8
+              temperature: 1.0
+              lmbda: 0.0
+              beta: 0.5
+              use_liger_fused_jsd: false
+              response_template: "<|start_of_role|>assistant<|end_of_role|>"
+              vllm_num_servers: 0
+              loss_arm: "uld"
+              # Required by the uld arm; the step emits it off-policy for this arm alone.
+              last_message_only: true

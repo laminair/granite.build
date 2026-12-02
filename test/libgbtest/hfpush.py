@@ -9,10 +9,12 @@ A fixture's build.yaml names its pushed datasets with two placeholders:
 Before the build runs, :class:`HfPushCleanupMixin` replaces them with the push
 org (``GBTEST_HF_PUSH_ORG``, default ``ibm-research`` — the org the nightly's
 token writes, as the slurm tests' pushes do) and a fresh per-run suffix, and runs
-the rendered copy. So the test knows each dataset's exact id: after a successful
-build it asserts each one exists — proof the push landed, not just that the push
-step exited 0 — and, pass or fail, it deletes whichever exist, so runs do not pile
-datasets up in the org.
+the rendered copy — of the fixture's whole directory, so a relative ``file:``
+URI in the build.yaml (e.g. ``environment_uri: file:site-env``) still resolves
+next to the build.yaml. So the test knows each dataset's exact id: after a
+successful build it asserts each one exists — proof the push landed, not just
+that the push step exited 0 — and, pass or fail, it deletes whichever exist, so
+runs do not pile datasets up in the org.
 
 Pushing needs an ``HF_TOKEN`` that can write the org, and deleting needs one that
 can delete there. Locally, to push to your own namespace with your own token::
@@ -27,6 +29,7 @@ token that may push but not delete only logs a warning: cleanup is best effort.
 import logging
 import os
 import re
+import shutil
 import tempfile
 import uuid
 from pathlib import Path
@@ -51,10 +54,17 @@ def hf_push_org() -> str:
 
 
 def render_push_build_yaml(src: Path, dest_dir: Path) -> tuple[Path, list[str]]:
-    """Write ``src`` with the push placeholders filled into ``dest_dir``.
+    """Write ``src``, push placeholders filled, over a copy of its directory.
+
+    The rendered build.yaml runs from ``dest_dir``, and a relative ``file:``
+    URI in it (e.g. ``environment_uri: file:site-env``) resolves next to the
+    build.yaml, so the fixture's whole directory — not just the build.yaml —
+    has to travel along: ``src.parent`` is copied into ``dest_dir`` first, then
+    the rendered build.yaml is written over the copy's. A fixture whose
+    directory holds only the build.yaml renders exactly as before.
 
     :param src: The fixture's build.yaml.
-    :param dest_dir: Directory for the rendered copy.
+    :param dest_dir: Directory the fixture directory is rendered into.
     :returns: The rendered build.yaml and the dataset ids it pushes to.
     :raises AssertionError: If ``src`` pushes to no placeholder-named dataset.
     """
@@ -63,6 +73,9 @@ def render_push_build_yaml(src: Path, dest_dir: Path) -> tuple[Path, list[str]]:
     text = text.replace(ORG_PLACEHOLDER, hf_push_org()).replace(RUN_PLACEHOLDER, run)
     repos = sorted({m for m in _DATASET_URI.findall(text) if m.endswith(run)})
     assert repos, f"{src} has no hf:// dataset output named with {RUN_PLACEHOLDER}"
+    # The build resolves its relative file: URIs next to the rendered
+    # build.yaml, so the fixture's siblings (site-env/, ...) come along too.
+    shutil.copytree(src.parent, dest_dir, dirs_exist_ok=True)
     dest = dest_dir / src.name
     dest.write_text(text, encoding="utf-8")
     return dest, repos

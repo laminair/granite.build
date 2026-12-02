@@ -1,0 +1,108 @@
+# Build-test fixture for logit-distill across two nodes on the SLURM site environment; paired with
+# test_skypilot_slurm_site_train_distill_logit_distill_multinode.py (../../test/slurm-site-multinode/)
+# and buildtest.yaml beside this file. It carries the multi-node geometry and
+# cross-node NCCL diagnostics of the retired LSF build test (2 nodes x 8 GPUs, 16
+# data-parallel ranks under ZeRO-3), expressed on the slurm-site JSD fixture's
+# Hub-staged inputs and training config. The LSF test staged its reference pair and
+# a 2000-row corpus from a shared filesystem; those paths are gone, so this one
+# binds the same hf:// student, teacher and corpus the slurm-site test uses, and
+# with them that fixture's training config: the LR schedule, beta and
+# response_template it calibrated for this pair, and its one-save-at-the-last-step
+# discipline for the 48-row corpus.
+#
+# What the multi-node path adds over slurm-site/: the two nodes each get their own
+# rank through SkyPilot's generic topology vars, the config renders inside the
+# container against the baked-in trainer, DeepSpeed's collectives span both nodes,
+# and rank 0 alone registers and pushes the checkpoint.
+granite.build:
+  name: slurm-site-logit-distill-multinode-buildtest
+  # A failure here is final: a retry would only hide a flaky launch path.
+  retries:
+    max_retries: 0
+  targets:
+    train-gold:
+      # The SLURM site environment: the shared template rendered with your site
+      # file by `make test-env SITE=<site file>` (see steps/README.md).
+      environment_uri: file:site-env
+      inputs:
+        # tokenizer-align's retagged student, staged once (see the repo's README).
+        student:
+          uri: "hf:///datasets/ibm-granite/gb-step-train-distill-buildtest-inputs-shared-retagged/main/retagged_student"
+          type: model
+        # data-prep's 48-row train split, staged once with the retagged student's tokenizer.
+        corpus:
+          uri: "hf:///datasets/ibm-granite/gb-step-train-distill-buildtest-inputs-shared-corpus/main/train.jsonl"
+          type: dataset
+        # granite-4.1-3b with tokenizer_class pinned (see the repo's README).
+        teacher:
+          uri: "hf:///datasets/ibm-granite/gb-step-train-distill-buildtest-inputs-shared-teacher"
+          type: model
+      outputs:
+        checkpoint:
+          uri: "hf://huggingface.co/datasets/__GBTEST_HF_PUSH_ORG__/gb-step-train-distill-buildtest-output-logit-distill-multinode-checkpoint___GBTEST_HF_PUSH_RUN__"
+          type: model
+          store_push:
+            config:
+              hf:
+                use_resource_group: false
+      steps:
+        - step_uri: space://steps/train/distill/logit-distill
+          config:
+            poll_interval_seconds: 30
+            log_retrieval_interval_seconds: 30
+            compute_config:
+              # The point of the test: prove the multi-node path end to end.
+              num_nodes: 2
+              num_gpus_per_node: 8
+            launcher_config:
+              resources:
+                # accelerators is per node; a typed GPU: the environment's GPU
+                # constraint pins jobs to one model (calibrated on H200).
+                # PER NODE -> 16 GPUs across the two nodes.
+                accelerators: "H200:8"
+                # HOST memory per node, and it has to be stated: 256 leaves real
+                # headroom over a 2-node ZeRO-3 run's peak.
+                memory: 256
+            gold_config:
+              run_name: "buildtest-multinode"
+              ds_config: "configs/deepspeed/accelerate_deepspeed_zero3.yaml"
+              num_train_epochs: 1.0
+              max_steps: 2
+              learning_rate: 2.0e-06
+              min_lr: 2.0e-07
+              warmup_ratio: 0.05
+              lr_scheduler_type: "cosine_with_min_lr"
+              per_device_train_batch_size: 1
+              # Effective batch is not meaningful at this scale (16 across the two
+              # nodes), so keep the step count low rather than preserving the
+              # reference 192.
+              gradient_accumulation_steps: 1
+              max_length: 4096
+              max_completion_length: 1024
+              gradient_checkpointing: true
+              save_strategy: "steps"
+              # One save, at the last step: rank 0's publication is exercised once.
+              save_steps: 2
+              save_total_limit: 1
+              logging_steps: 1
+              dataset_num_proc: 8
+              temperature: 1.0
+              lmbda: 0.0
+              beta: 0.5
+              use_liger_fused_jsd: false
+              response_template: "<|start_of_role|>assistant<|end_of_role|>"
+              # Off-policy: every node trains, no vLLM server to coordinate.
+              vllm_num_servers: 0
+              # Cross-node diagnostics, carried from the retired LSF multi-node
+              # test: its first 2-node attempt stalled on step 0 and produced
+              # nothing, because TORCH_NCCL_ENABLE_MONITORING=0 (the reference
+              # launcher's setting) disables the thread that aborts a stalled
+              # collective -- the run hung for an hour holding two nodes and
+              # yielded no error to read. Monitoring stays on, the 10-minute
+              # collective timeout makes a hang report in minutes, and INIT,NET
+              # logging shows which transport each rank selected and where a
+              # collective stalls.
+              nccl_enable_monitoring: true
+              nccl_timeout_ms: 600000
+              nccl_debug: "INFO"
+              nccl_debug_subsys: "INIT,NET"

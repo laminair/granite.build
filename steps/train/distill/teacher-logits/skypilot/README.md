@@ -45,10 +45,12 @@ The package and this step's `src/` are baked into the shared GPU image under `$D
 make space && make test && make publish-step && make check-published
 ```
 
-No `test-data/lsf/` fixture and no build test: this step is wired into no recipe, so there is
-nothing for a fixture to chain to. It was verified by a one-off build instead (`ed6894ee`,
-recorded in USAGE.md), which reused artifacts earlier runs left on /proj rather than re-running
-align and prep.
+There is no `test-data/lsf/` fixture, but there is a SLURM build test: `test/slurm-site/`,
+with its fixtures in `test-data/slurm-site/`, on the site environment the other distill
+steps' site tests use. It stages the corpus and the teacher from the Hub rather than
+chaining to a recipe (this step is wired into none). Before it existed the step was
+verified by a one-off build (`ed6894ee`, recorded in USAGE.md), which reused artifacts
+earlier runs left on /proj rather than re-running align and prep.
 
 ## Tests
 

@@ -60,12 +60,19 @@ a failure mode worse than "wrong number".
 ## Running the tests
 
 ```shell
-make -C steps/train/distill/logit-distill/skypilot test          # offline contracts only
-GB_STEP_BLUEVELA_BUILD=1 make -C steps/train/distill/logit-distill/skypilot test   # + real 2-node build
+make -C steps/train/distill/logit-distill/skypilot test          # offline contracts; the cluster builds skip
+make -C steps/train/distill/logit-distill/skypilot test-env SITE=<site file>
+GB_ENVIRONMENT=STANDALONE make -C steps/train/distill/logit-distill/skypilot test TESTS=test/slurm-site
+GB_STEP_BLUEVELA_BUILD=1 make -C steps/train/distill/logit-distill/skypilot test   # + the LSF build
 ```
 
-`make test` invokes pytest with no marker filter, so the cluster run is behind an
-explicit opt-in rather than a marker: otherwise a routine `make test` would submit
-a two-node LSF job to a shared cluster, and an interrupted run would leave it
-pending, holding an allocation nobody is waiting for. The repository suites select
-it by marker (`-m "not ibm"`) as usual, so CI behaviour is unchanged.
+`make test` invokes pytest with no marker filter, so the cluster builds are kept out
+of a routine run by different guards. The SLURM site-env tests (`test/slurm-site*/`)
+skip, with a message naming `make test-env`, until `make test-env SITE=<site file>`
+has rendered the site environment and the SSH key secret it names is in the local
+space; from then on a plain `make test` submits real jobs, so render only when you
+mean it. The LSF build test is behind the `GB_STEP_BLUEVELA_BUILD=1` opt-in instead:
+otherwise a routine `make test` would submit a two-node LSF job to a shared cluster,
+and an interrupted run would leave it pending, holding an allocation nobody is
+waiting for. The repository suites select both by marker (`-m "not ibm and not
+extended"`) as usual, so CI behaviour is unchanged.
