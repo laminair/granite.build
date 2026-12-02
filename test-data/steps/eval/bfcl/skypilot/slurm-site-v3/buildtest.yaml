@@ -1,4 +1,4 @@
-# YAML-driven spec for test_skypilot_slurm_bluevela_eval_bfcl_v3.py (located by
+# YAML-driven spec for test_skypilot_slurm_site_eval_bfcl_v3.py (located by
 # the test/ <-> test-data/ helper; see steps/README.md). The recipes' shape:
 # bfcl-v3 generates on the family's GPU image and scores on its CPU image,
 # bound by the granite_generation artifact, once per request format (fc and
@@ -49,7 +49,7 @@ target_expectations:
       phase: score
       options: handler=legacy-granite temperature=0.001
     step_uri: space://steps/eval/bfcl
-space_uri: ../../space
+space_uri: ../../../../../../configurations/spaces/local
 tests:
 - runner
 simulate_step_failure: false

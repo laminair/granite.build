@@ -166,8 +166,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in bfcl-v4 and bfcl-v3 a `served_model_name`'s commas, double quotes and line breaks become
   spaces, and a row with too many or too few cells is refused.
 - **The SLURM step build tests run on any SLURM cluster, from a site file (#767).** The
-  17 SLURM build tests under `steps/` (byoc, 12 evals, fms-hf-tuning, hf-peft-sft,
-  openinstruct-sft and nemo-rl's `slurm-sft`) no longer name a shipped environment.
+  18 SLURM build tests under `steps/` (byoc, 12 evals, fms-hf-tuning, hf-peft-sft,
+  openinstruct-sft and nemo-rl's `slurm-sft`, plus bfcl's `bfcl-v3` one) no longer
+  name a shipped environment.
   Their targets use `environment_uri: file:site-env`, which
   `make test-env SITE=<site file>` (steps/common.mk) renders from the shared
   `recipes/environments/skypilot-slurm.template.yaml`. The output is git-ignored, and
