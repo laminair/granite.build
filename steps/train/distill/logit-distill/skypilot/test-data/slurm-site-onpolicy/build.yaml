@@ -1,0 +1,103 @@
+# Build-test fixture for logit-distill's in-allocation on-policy split on the SLURM site
+# environment; paired with test_skypilot_slurm_site_train_distill_logit_distill_onpolicy.py
+# (../../test/slurm-site-onpolicy/) and buildtest.yaml beside this file. It carries the
+# slurm-site JSD fixture's inputs and training config (the retagged 350m student, the
+# pinned granite-4.1-3b teacher, data-prep's 48-row corpus, 2 optimizer steps, one save
+# at the last step) on a second node, and turns on-policy on: vllm_num_servers 1, with
+# the optional vllm input unbound, carves the LAST node out of the allocation to serve
+# the student under vLLM, and lmbda 1.0 trains on the student's own rollouts from it.
+#
+# What the on-policy path proves over slurm-site/: the serving node binds its own
+# address (#775), and the trainer is told that address on gold.py's command line and
+# waits for the server's /health before it launches (#776) -- before that fix the
+# trainer fell back to trl's default host, which as a client address is its own node,
+# where no server runs. Two optimizer steps then train through the server (with no
+# weight sync yet: #869), rank 0 pushes the checkpoint, and the server stops.
+granite.build:
+  name: slurm-site-logit-distill-onpolicy-buildtest
+  # A failure here is final: a retry would only hide a flaky launch path.
+  retries:
+    max_retries: 0
+  targets:
+    train-gold:
+      # The SLURM site environment: the shared template rendered with your site
+      # file by `make test-env SITE=<site file>` (see steps/README.md).
+      environment_uri: file:site-env
+      inputs:
+        # tokenizer-align's retagged student, staged once (see the repo's README).
+        student:
+          uri: "hf:///datasets/ibm-granite/gb-step-train-distill-buildtest-inputs-shared-retagged/main/retagged_student"
+          type: model
+        # data-prep's 48-row train split, staged once with the retagged student's tokenizer.
+        corpus:
+          uri: "hf:///datasets/ibm-granite/gb-step-train-distill-buildtest-inputs-shared-corpus/main/train.jsonl"
+          type: dataset
+        # granite-4.1-3b with tokenizer_class pinned (see the repo's README).
+        teacher:
+          uri: "hf:///datasets/ibm-granite/gb-step-train-distill-buildtest-inputs-shared-teacher"
+          type: model
+      outputs:
+        checkpoint:
+          uri: "hf://huggingface.co/datasets/__GBTEST_HF_PUSH_ORG__/gb-step-train-distill-buildtest-output-logit-distill-onpolicy-checkpoint___GBTEST_HF_PUSH_RUN__"
+          type: model
+          store_push:
+            config:
+              hf:
+                use_resource_group: false
+      steps:
+        - step_uri: space://steps/train/distill/logit-distill
+          config:
+            poll_interval_seconds: 30
+            log_retrieval_interval_seconds: 30
+            compute_config:
+              # The point of the test: the in-allocation on-policy split needs one
+              # node to serve and one to train (the renderer refuses it on a single
+              # node), so this is the smallest allocation that can prove it.
+              num_nodes: 2
+              # The slurm-site test's per-node size: the trainer node trains the
+              # same 2 data-parallel ranks it does there.
+              num_gpus_per_node: 2
+            launcher_config:
+              resources:
+                # accelerators is per node; a typed GPU: the environment's GPU
+                # constraint pins jobs to one model (calibrated on H200).
+                # PER NODE -> one node's 2 GPUs train, the other's 2 serve.
+                accelerators: "H200:2"
+                memory: 256
+            gold_config:
+              run_name: "buildtest-onpolicy"
+              ds_config: "configs/deepspeed/accelerate_deepspeed_zero3.yaml"
+              num_train_epochs: 1.0
+              max_steps: 2
+              learning_rate: 2.0e-06
+              min_lr: 2.0e-07
+              warmup_ratio: 0.05
+              lr_scheduler_type: "cosine_with_min_lr"
+              per_device_train_batch_size: 1
+              gradient_accumulation_steps: 1
+              max_length: 4096
+              max_completion_length: 1024
+              gradient_checkpointing: true
+              save_strategy: "steps"
+              # One save, at the last step: rank 0's publication is exercised once.
+              save_steps: 2
+              save_total_limit: 1
+              logging_steps: 1
+              dataset_num_proc: 8
+              temperature: 1.0
+              # On-policy: every batch is the student's own rollout from the server.
+              lmbda: 1.0
+              beta: 0.5
+              use_liger_fused_jsd: false
+              response_template: "<|start_of_role|>assistant<|end_of_role|>"
+              # The in-allocation server: the LAST of the 2 nodes serves the
+              # student under vLLM, the other trains. vllm_mode stays at its
+              # default, server.
+              vllm_num_servers: 1
+              # No weight sync within the 2 steps, until #869 is fixed: the first
+              # sync from the trainer into the server leaves the served model
+              # producing NaN, so step 2's generation would fail. With the sync
+              # past max_steps, the test proves what it is for: the trainer finds
+              # the in-allocation server, which binds its node's address, and
+              # stops when training ends. #869's fix removes this line.
+              vllm_sync_frequency: 100

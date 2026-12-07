@@ -1,0 +1,43 @@
+# YAML spec for test_skypilot_slurm_site_train_distill_logit_distill_onpolicy.py
+# (located by the test/ <-> test-data/ helper; see steps/README.md). Each hf:// input
+# is pulled by its own hfpull step and each hf:// output pushed by its own hfpush
+# step, which is what step_count counts.
+targets:
+  - train-gold
+target_expectations:
+  - target_name: train-gold
+    # 3 hfpull + the step + 1 hfpush. On-policy adds no build steps: the vLLM server
+    # runs inside the step's own allocation (the step carves its node out of the 2,
+    # not the build), so the count is the slurm-site test's.
+    step_count: 5
+    input_artifact_count: 3
+    output_artifact_count: 1
+    expected_steps:
+      - step_uri: space://steps/train/distill/logit-distill
+        metadata_matches:
+          distill_code_commit: "^[0-9a-f]{40}$"
+          distill_code_source: "^baked-image$"
+        config:
+          # The geometry the split needs: two nodes, 2 GPUs each -- one trains, one
+          # serves.
+          compute_config:
+            num_nodes: 2
+            num_gpus_per_node: 2
+          gold_config:
+            run_name: "buildtest-onpolicy"
+            # The two settings whose wrong value corrupts a run silently.
+            use_liger_fused_jsd: false
+            # The on-policy split this test exists for: one in-allocation server,
+            # every batch the student's own rollout from it.
+            vllm_num_servers: 1
+            lmbda: 1.0
+space_uri: ../../space
+tests:
+  - runner
+# No injected failure: a failed launch or workload fails the build, so SUCCESS is
+# itself the proof.
+simulate_step_failure: false
+# CPU/GPU-partition queueing on a shared cluster, plus a one-time .sqsh import of a new
+# image tag (a CPU job that has queued for over an hour). The health gate's own worst
+# case (a cold vLLM load) is bounded at 1800 s, well inside this.
+timeout_minutes: 240
