@@ -17,6 +17,15 @@ target_expectations:
         metadata_matches:
           distill_code_commit: "^[0-9a-f]{40}$"
           distill_code_source: "^baked-image$"
+          # #869's training-health gate: the run must train, not merely complete.
+          # Loss exactly 0 (and grad_norm sqrt(2)) was the silent-ruin signature of
+          # a trainer whose weights went NaN. With the default weight sync back
+          # (see build.yaml), a ruined sync would surface here as a failed
+          # rollout long before it could fake a pass.
+          train_steps: "^[1-9][0-9]*$"
+          train_grad_norm_max: "^[0-9]{1,3}(\\.[0-9]+)?$"
+          train_loss_last: "^(?!0(\\.0+)?$)[0-9]+(\\.[0-9]+)?(e-?[0-9]+)?$"
+          train_nonfinite_steps: "^0$"
         config:
           # The geometry the split needs: two nodes, 2 GPUs each -- one trains, one
           # serves.

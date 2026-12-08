@@ -11,8 +11,10 @@
 # address (#775), and the trainer is told that address on gold.py's command line and
 # waits for the server's /health before it launches (#776) -- before that fix the
 # trainer fell back to trl's default host, which as a client address is its own node,
-# where no server runs. Two optimizer steps then train through the server (with no
-# weight sync yet: #869), rank 0 pushes the checkpoint, and the server stops.
+# where no server runs. Two optimizer steps then train through the server, each
+# followed by the step's default weight sync into it (a real sync, fixed by #869:
+# the first one used to leave the served model producing NaN), rank 0 pushes the
+# checkpoint, and the server stops.
 granite.build:
   name: slurm-site-logit-distill-onpolicy-buildtest
   # A failure here is final: a retry would only hide a flaky launch path.
@@ -94,10 +96,8 @@ granite.build:
               # student under vLLM, the other trains. vllm_mode stays at its
               # default, server.
               vllm_num_servers: 1
-              # No weight sync within the 2 steps, until #869 is fixed: the first
-              # sync from the trainer into the server leaves the served model
-              # producing NaN, so step 2's generation would fail. With the sync
-              # past max_steps, the test proves what it is for: the trainer finds
-              # the in-allocation server, which binds its node's address, and
-              # stops when training ends. #869's fix removes this line.
-              vllm_sync_frequency: 100
+              # vllm_sync_frequency stays at its default too: the trainer syncs
+              # its weights into the server after every step, so step 2 rolls out
+              # from the weights step 1 produced. Before #869 that sync left the
+              # served model producing NaN; the buildtest.yaml train_* metadata
+              # now catches a ruined run instead of letting it pass.
